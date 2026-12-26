@@ -326,3 +326,28 @@ func TestSummarize_EmptySummaryIsAnError(t *testing.T) {
 		t.Fatal("an empty summary must not replace history")
 	}
 }
+
+func TestAutomaticSummaryPrefersWholeTaskWithinBudget(t *testing.T) {
+	history := []Message{
+		{Role: RoleUser, Content: "earlier"}, {Role: RoleAssistant, Content: "done"},
+		{Role: RoleUser, Content: strings.Repeat("implement these requirements ", 80)},
+		{Role: RoleAssistant, ToolCalls: []ToolCall{{ID: "read", Name: "read"}}},
+		{Role: RoleTool, ToolCallID: "read", Content: "source"},
+		{Role: RoleAssistant, Content: "ready"},
+	}
+	for _, tc := range []struct{ limit, split int }{{8000, 2}, {256, 3}, {0, 3}} {
+		s := NewSummarizer(&mockSummarizerProvider{response: "summary"}, NewEstimatingCounter(), SummarizationConfig{PreserveRecentTurns: 1, MaxPreservedTokens: tc.limit})
+		result, err := s.Summarize(t.Context(), "", history)
+		if err != nil || result.SummarizedCount != tc.split || len(result.PreservedMessages) != len(history)-tc.split {
+			t.Fatalf("limit %d: split %d: %v", tc.limit, result.SummarizedCount, err)
+		}
+	}
+}
+
+func TestSummaryKeepsArtifactAndFailure(t *testing.T) {
+	text := "artifact_id=abc " + strings.Repeat("試", 800) + "FAILED: 2"
+	got := summaryResultExcerpt(text)
+	if !strings.HasPrefix(got, "artifact_id=abc") || !strings.HasSuffix(got, "FAILED: 2") || len(got) > summaryToolTextLimit || !strings.Contains(got, "middle omitted") || strings.ToValidUTF8(got, "?") != got {
+		t.Fatalf("invalid excerpt: %q", got)
+	}
+}

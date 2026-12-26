@@ -104,6 +104,21 @@ func (s *Summarizer) Summarize(ctx context.Context, existingSummary string, mess
 			split = next
 		}
 	}
+	// Automatic compaction can keep a little more than the nominal tail
+	// when it fits. Include the request that explains the first retained
+	// tool round. Never expand to the beginning (a no-op checkpoint), or
+	// into an earlier turn when the current split already starts a turn.
+	if limit := s.config.MaxPreservedTokens; limit > 0 && messages[split].Role != RoleUser {
+		for i := split - 1; i > 0; i-- {
+			if messages[i].Role != RoleUser || messages[i].TurnScoped {
+				continue
+			}
+			if s.counter.CountTokens(messages[i:]) <= limit {
+				split = i
+			}
+			break
+		}
+	}
 	toSummarize := messages[:split]
 	toKeep := messages[split:]
 
@@ -140,7 +155,7 @@ func (s *Summarizer) Summarize(ctx context.Context, existingSummary string, mess
 const summarySystemPrompt = `You are a conversation summarizer. You compress an AI coding agent's working history so it can continue the task without redoing work. Write these sections, omitting any that would be empty:
 
 ## Goal
-The user's request and acceptance criteria, in the user's words where possible.
+The latest goal, acceptance criteria and binding constraints. Distinguish superseded requests.
 ## Decisions
 Decisions made and why.
 ## Files
@@ -154,7 +169,7 @@ What was tried and did not work, and why.
 ## Open items
 Remaining work and the next step.
 
-Be specific: keep paths, identifiers, numbers and error messages exactly. Do not invent anything.`
+Merge prior summaries into current state, not a chronology. Omit redundant attempts and raw logs. Keep exact paths, versions, artifact references and error messages. Distinguish stale results from checks on current files. Never infer success from a truncated excerpt.`
 
 const (
 	// summaryMinTokens and summaryMaxTokens bound the summary output, which
@@ -229,7 +244,7 @@ func (s *Summarizer) summarize(ctx context.Context, prompt string, maxTokens int
 func writeSummaryLine(b *strings.Builder, msg Message) {
 	switch {
 	case msg.Role == RoleTool:
-		fmt.Fprintf(b, "tool result (%s): %s\n", msg.Name, truncateSummaryText(msg.Content))
+		fmt.Fprintf(b, "tool result (%s): %s\n", msg.Name, summaryResultExcerpt(msg.Content))
 	case len(msg.ToolCalls) > 0:
 		if msg.Content != "" {
 			fmt.Fprintf(b, "%s: %s\n", msg.Role, msg.Content)
@@ -257,4 +272,22 @@ func truncateSummaryText(text string) string {
 func EstimateTokens(messages []Message) int {
 	c := NewEstimatingCounter()
 	return c.CountTokens(messages)
+}
+
+// Results often start with a path or artifact ID and end with an exit
+// status or failing assertion. Preserve both without expanding the budget.
+func summaryResultExcerpt(text string) string {
+	if len(text) <= summaryToolTextLimit {
+		return text
+	}
+	const marker = "\n…[middle omitted]…\n"
+	end := (summaryToolTextLimit - len(marker)) / 2
+	start := len(text) - end
+	for end > 0 && !utf8.RuneStart(text[end]) {
+		end--
+	}
+	for start < len(text) && !utf8.RuneStart(text[start]) {
+		start++
+	}
+	return text[:end] + marker + text[start:]
 }
