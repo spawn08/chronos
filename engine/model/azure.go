@@ -140,11 +140,11 @@ func azureCacheKeyRejected(status int, body string) bool {
 
 // chatRequest returns the rejection flag for the selected surface, or nil
 // for dated Chat Completions, which never receives a routing key.
-func (a *AzureOpenAI) chatRequest(req *ChatRequest, stream, responses bool) (string, map[string]any, *atomic.Bool) {
+func (a *AzureOpenAI) chatRequest(req *ChatRequest, stream, responses bool) (path string, body map[string]any, rejected *atomic.Bool) {
 	if responses {
 		return a.responsesPath(), buildResponsesRequestBody(req, a.deployment, stream), &a.responsesCacheKeyRejected
 	}
-	body := buildOpenAIRequestBody(req, a.deployment, stream)
+	body = buildOpenAIRequestBody(req, a.deployment, stream)
 	if stream {
 		// Request the final, choices-free usage chunk.
 		body["stream_options"] = map[string]any{"include_usage": true}

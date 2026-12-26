@@ -44,14 +44,15 @@ func (tr *azureCacheTransport) RoundTrip(r *http.Request) (*http.Response, error
 	}
 	status := http.StatusOK
 	payload := `{"choices":[{"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}`
-	if want.failure != "" {
+	switch {
+	case want.failure != "":
 		status, payload = http.StatusBadRequest, want.failure
-	} else if want.path == azureResponses {
+	case want.path == azureResponses:
 		payload = `{"status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"ok"}]}]}`
 		if body["stream"] == true {
 			payload = "data: {\"type\":\"response.output_text.delta\",\"delta\":\"ok\"}\n\ndata: {\"type\":\"response.completed\",\"response\":" + payload + "}\n\ndata: [DONE]\n\n"
 		}
-	} else if body["stream"] == true {
+	case body["stream"] == true:
 		payload = "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"
 	}
 	return &http.Response{StatusCode: status, Status: http.StatusText(status), Body: io.NopCloser(strings.NewReader(payload))}, nil

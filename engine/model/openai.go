@@ -213,7 +213,7 @@ func setOpenAIPromptCacheKey(body map[string]any, req *ChatRequest) {
 }
 
 // maxTokensParamRejected reports whether an API error says the target model
-// rejects the legacy "max_tokens" parameter in favour of
+// rejects the legacy "max_tokens" parameter in favor of
 // "max_completion_tokens" (OpenAI reasoning and newer GPT models, including
 // Azure deployments of them).
 func maxTokensParamRejected(status int, body string) bool {

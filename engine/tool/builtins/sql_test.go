@@ -5,8 +5,9 @@ import (
 	"database/sql"
 	"testing"
 
-	"github.com/spawn08/chronos/engine/tool"
 	_ "modernc.org/sqlite"
+
+	"github.com/spawn08/chronos/engine/tool"
 )
 
 func TestSQLToolRequiresExternalMutationAuthority(t *testing.T) {

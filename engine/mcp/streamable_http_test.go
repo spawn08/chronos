@@ -13,11 +13,10 @@ import (
 )
 
 type streamableFake struct {
-	mu       sync.Mutex
-	sessions int
-	deleted  bool
-	auth     []string
-	sse      bool
+	mu      sync.Mutex
+	deleted bool
+	auth    []string
+	sse     bool
 }
 
 func (f *streamableFake) ServeHTTP(w http.ResponseWriter, r *http.Request) {

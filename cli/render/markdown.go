@@ -19,7 +19,7 @@ import (
 	"golang.org/x/text/width"
 )
 
-// ANSI styles used when colour is enabled.
+// ANSI styles used when color is enabled.
 const (
 	ansiReset = "\x1b[0m"
 	ansiBold  = "\x1b[1m"
@@ -51,7 +51,7 @@ func Markdown(src string, opts Options) string {
 	}
 	var b strings.Builder
 	s := NewStream(&b, opts)
-	_, _ = s.Write([]byte(src))
+	_, _ = s.WriteString(src)
 	_ = s.Flush()
 	return b.String()
 }
@@ -84,14 +84,19 @@ func NewStream(w io.Writer, opts Options) *Stream {
 // Write consumes a chunk of Markdown. Complete lines are rendered
 // immediately except table rows, which are held until the table ends.
 func (s *Stream) Write(p []byte) (int, error) {
+	return s.WriteString(string(p))
+}
+
+// WriteString consumes a chunk of Markdown without converting it to bytes.
+func (s *Stream) WriteString(str string) (int, error) {
 	if s.err != nil {
 		return 0, s.err
 	}
 	if s.opts.Raw {
-		_, s.err = s.w.Write(p)
-		return len(p), s.err
+		_, s.err = io.WriteString(s.w, str)
+		return len(str), s.err
 	}
-	data := s.partial + string(p)
+	data := s.partial + str
 	for {
 		i := strings.IndexByte(data, '\n')
 		if i < 0 {
@@ -101,11 +106,8 @@ func (s *Stream) Write(p []byte) (int, error) {
 		data = data[i+1:]
 	}
 	s.partial = data
-	return len(p), s.err
+	return len(str), s.err
 }
-
-// WriteString is a convenience wrapper around Write.
-func (s *Stream) WriteString(str string) (int, error) { return s.Write([]byte(str)) }
 
 // Flush renders any buffered partial line, pending header, or table. It does
 // not add a trailing newline after an unterminated final line.
@@ -299,7 +301,7 @@ func isTableRow(l string) bool {
 	return strings.Count(t, "|") >= 1 && (strings.HasPrefix(t, "|") || strings.Count(t, "|") >= 2)
 }
 
-// parseSeparator recognises a table delimiter row such as |---|:--:|---:|.
+// parseSeparator recognizes a table delimiter row such as |---|:--:|---:|.
 func (s *Stream) parseSeparator(l string) ([]byte, bool) {
 	t := strings.TrimSpace(l)
 	if !strings.Contains(t, "|") || !strings.Contains(t, "-") {
@@ -475,9 +477,9 @@ func fitWidths(widths []int, total int) {
 	}
 }
 
-// wrapSegments word-wraps styled segments to at most max display columns
+// wrapSegments word-wraps styled segments to at most maxWidth display columns
 // per line, hard-splitting words longer than a line.
-func wrapSegments(segs []segment, max int) [][]segment {
+func wrapSegments(segs []segment, maxWidth int) [][]segment {
 	type word struct {
 		text  string
 		style string
@@ -520,7 +522,7 @@ func wrapSegments(segs []segment, max int) [][]segment {
 			if curW > 0 && w.space {
 				sep = 1
 			}
-			if curW+sep+ww <= max {
+			if curW+sep+ww <= maxWidth {
 				if sep == 1 {
 					cur = append(cur, segment{text: " "})
 				}
@@ -534,7 +536,7 @@ func wrapSegments(segs []segment, max int) [][]segment {
 				continue
 			}
 			// Word longer than a whole line: split it.
-			head, tail := splitAtWidth(w.text, max)
+			head, tail := splitAtWidth(w.text, maxWidth)
 			cur = append(cur, segment{text: head, style: w.style})
 			curW = strWidth(head)
 			push()
@@ -547,11 +549,11 @@ func wrapSegments(segs []segment, max int) [][]segment {
 	return lines
 }
 
-func splitAtWidth(s string, max int) (string, string) {
+func splitAtWidth(s string, maxWidth int) (head, tail string) {
 	w := 0
 	for i, r := range s {
 		rw := runeWidth(r)
-		if w+rw > max && i > 0 {
+		if w+rw > maxWidth && i > 0 {
 			return s[:i], s[i:]
 		}
 		w += rw

@@ -106,7 +106,8 @@ func TestParallelCheckpointResumesOnlyUncheckpointedMembers(t *testing.T) {
 		}
 	}
 	got, _ := result["response"].(string)
-	if len(completed) != 3 || strings.Index(got, "alpha") < 0 || strings.Index(got, "alpha") > strings.Index(got, "beta") || strings.Index(got, "beta") > strings.Index(got, "gamma") {
+	alpha, beta, gamma := strings.Index(got, "alpha"), strings.Index(got, "beta"), strings.Index(got, "gamma")
+	if len(completed) != 3 || alpha < 0 || alpha > beta || beta > gamma {
 		t.Fatalf("resumed result = %q, completed = %v", got, completed)
 	}
 }

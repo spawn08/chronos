@@ -35,7 +35,7 @@ func tailCache(prefixTTL, tailTTL string) map[string]any {
 // cacheLastContentBlock marks the last content block of msg with checkpoint
 // so the next request can prefix-match everything up to this point. Anthropic
 // accepts cache_control on text, tool_use, and tool_result blocks.
-func cacheLastContentBlock(msg map[string]any, checkpoint map[string]any) {
+func cacheLastContentBlock(msg, checkpoint map[string]any) {
 	switch content := msg["content"].(type) {
 	case string:
 		if content == "" {

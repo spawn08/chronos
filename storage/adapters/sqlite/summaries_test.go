@@ -84,11 +84,11 @@ func TestReadSessionSummaryHugeHistoryProjection(t *testing.T) {
 	store := newTestStore(t)
 	ctx := context.Background()
 	// Thousands of large non-chat payloads must never be projected or decoded.
-	_, err := store.db.ExecContext(ctx, `WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<2000)
+	_, insertErr := store.db.ExecContext(ctx, `WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<2000)
 		INSERT INTO events (id, session_id, seq_num, type, payload, created_at)
 		SELECT 'history-' || x, 's', x, 'tool_result', json_object('output', ?), ? FROM n`, strings.Repeat("x", 16*1024), time.Now())
-	if err != nil {
-		t.Fatal(err)
+	if insertErr != nil {
+		t.Fatal(insertErr)
 	}
 	large := strings.Repeat("é", 1024*1024)
 	for _, kind := range []string{"chat_summary", "chat_message"} {
@@ -123,8 +123,8 @@ func TestReadSessionSummaryHugeHistoryProjection(t *testing.T) {
 		if err != nil || len(projected) != 31 || !clipped {
 			t.Fatalf("unbounded SQL projection: bytes=%d clipped=%t err=%v", len(projected), clipped, err)
 		}
-		if err := rows.Close(); err != nil {
-			t.Fatal(err)
+		if closeErr := rows.Close(); closeErr != nil {
+			t.Fatal(closeErr)
 		}
 		planRows, err := store.db.QueryContext(ctx, "EXPLAIN QUERY PLAN "+query, args...)
 		if err != nil {
