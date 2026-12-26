@@ -204,8 +204,8 @@ func buildOpenAIRequestBody(req *ChatRequest, defaultModel string, stream bool) 
 
 // setOpenAIPromptCacheKey routes one conversation's requests to the same
 // prompt cache (OpenAI prompt_cache_key; GPT-5.6 and later route on their own
-// and ignore it). Only the OpenAI provider sends it: OpenAI-compatible
-// servers may reject unknown parameters.
+// and ignore it). Keep this opt-in for OpenAI and Azure v1:
+// other OpenAI-compatible servers may reject unknown parameters.
 func setOpenAIPromptCacheKey(body map[string]any, req *ChatRequest) {
 	if req != nil && req.CacheKey != "" && !req.DisablePromptCache {
 		body["prompt_cache_key"] = req.CacheKey

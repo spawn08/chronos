@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/spawn08/chronos/engine/model"
+	"github.com/spawn08/chronos/storage"
 	"github.com/spawn08/chronos/storage/adapters/memory"
 )
 
@@ -209,5 +210,21 @@ func TestEnforceRequestBudgetStripsBoundThinkingOnlyWhenTrimmed(t *testing.T) {
 	}
 	if got := enforceRequestBudget("claude-opus-5-5", counter, messages, 0, 1_000_000); !kept(got) {
 		t.Fatal("untrimmed request lost its thinking")
+	}
+}
+
+func TestPromptCacheKeyOpaqueAndTenantScoped(t *testing.T) {
+	a := &Agent{ID: "private-agent"}
+	ctx := storage.WithTenant(t.Context(), "private-tenant")
+	if key := a.promptCacheKey(ctx); key != "" {
+		t.Fatal("expected no routing key without a session")
+	}
+	ctx = storage.WithSession(ctx, "private-session")
+	key := a.promptCacheKey(ctx)
+	if key == "" || key != a.promptCacheKey(ctx) || strings.Contains(key, "private-") {
+		t.Fatal("expected a stable opaque routing key")
+	}
+	if key == a.promptCacheKey(storage.WithTenant(ctx, "other-tenant")) {
+		t.Fatal("same session and agent shared a routing key across tenants")
 	}
 }
