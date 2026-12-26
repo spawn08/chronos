@@ -86,7 +86,7 @@ func TestAgentReplyJournalDoesNotResubmitCompletedProviderCall(t *testing.T) {
 				}
 				return a.Chat(ctx, "task")
 			}
-			if _, err := run(); err == nil || calls != 1 {
+			if _, err = run(); err == nil || calls != 1 {
 				t.Fatalf("reply checkpoint failure: calls=%d err=%v", calls, err)
 			}
 			journal.fail = false

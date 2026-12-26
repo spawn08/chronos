@@ -96,7 +96,8 @@ func chatSessionFromEvents(events []*storage.Event) *ChatSession {
 			if tcID, ok := payload["tool_call_id"].(string); ok {
 				msg.ToolCallID = tcID
 			}
-			if tcs, ok := payload["tool_calls"].([]any); ok {
+			switch tcs := payload["tool_calls"].(type) {
+			case []any:
 				for _, raw := range tcs {
 					if tcMap, ok := raw.(map[string]any); ok {
 						msg.ToolCalls = append(msg.ToolCalls, model.ToolCall{
@@ -106,7 +107,7 @@ func chatSessionFromEvents(events []*storage.Event) *ChatSession {
 						})
 					}
 				}
-			} else if tcs, ok := payload["tool_calls"].([]map[string]any); ok {
+			case []map[string]any:
 				// Stores that keep payloads in memory return persistMessage's
 				// concrete type rather than a JSON round-tripped []any.
 				for _, tcMap := range tcs {
@@ -184,7 +185,7 @@ func decodeSummaryCheckpoint(evt *storage.Event) (summaryCheckpoint, bool) {
 			return checkpoint, false
 		}
 		var states []json.RawMessage
-		if err := json.Unmarshal(encoded, &states); err != nil || len(states) != len(checkpoint.PreservedMessages) {
+		if json.Unmarshal(encoded, &states) != nil || len(states) != len(checkpoint.PreservedMessages) {
 			return checkpoint, false
 		}
 		for i, state := range states {
@@ -274,8 +275,8 @@ func persistSummaryCheckpoint(ctx context.Context, store storage.Storage, sessio
 		return fmt.Errorf("invalid summary checkpoint sequence %d covering %d", seqNum, coveredSeq)
 	}
 	states := make([]*storedProviderState, len(result.PreservedMessages))
-	for i, msg := range result.PreservedMessages {
-		state, err := encodeProviderState(msg.ProviderState)
+	for i := range result.PreservedMessages {
+		state, err := encodeProviderState(result.PreservedMessages[i].ProviderState)
 		if err != nil {
 			return fmt.Errorf("persist summary provider continuation: %w", err)
 		}
@@ -372,9 +373,9 @@ func (a *Agent) ChatWithSession(ctx context.Context, sessionID, userMessage stri
 	if a.Storage == nil {
 		return nil, fmt.Errorf("agent %q has no storage (required for session chat)", a.ID)
 	}
-	release, err := a.acquireSession(ctx, sessionID)
-	if err != nil {
-		return nil, err
+	release, acquireErr := a.acquireSession(ctx, sessionID)
+	if acquireErr != nil {
+		return nil, acquireErr
 	}
 	defer release()
 
@@ -544,9 +545,9 @@ func (a *Agent) ChatWithSession(ctx context.Context, sessionID, userMessage stri
 
 	// Share request-level retries, hooks and tracing with every tool round.
 	if journal := toolRoundJournalFromContext(ctx); journal != nil {
-		prior, err := journal.ResumeToolRound(ctx, a.ID, userMessage, provider.Model())
-		if err != nil {
-			return nil, fmt.Errorf("resume tool round: %w", err)
+		prior, resumeErr := journal.ResumeToolRound(ctx, a.ID, userMessage, provider.Model())
+		if resumeErr != nil {
+			return nil, fmt.Errorf("resume tool round: %w", resumeErr)
 		}
 		if len(prior) > 0 {
 			req.Messages = prior
@@ -576,8 +577,8 @@ func (a *Agent) ChatWithSession(ctx context.Context, sessionID, userMessage stri
 	loop := a.newToolLoop(ctx, recorder)
 	var paused *ToolLoopAction
 	for resp.StopReason == model.StopReasonToolCall && len(resp.ToolCalls) > 0 {
-		if err := loop.beforeRound(); err != nil {
-			return nil, err
+		if roundErr := loop.beforeRound(); roundErr != nil {
+			return nil, roundErr
 		}
 		resp, messages, paused, err = a.handleToolCalls(ctx, loop, messages, resp, req)
 		if err != nil {
@@ -646,7 +647,7 @@ func (a *Agent) ChatStreamWithSession(ctx context.Context, sessionID, userMessag
 	ctx = storage.WithSession(ctx, sessionID)
 	_ = a.Hooks.Before(ctx, &hooks.Event{Type: hooks.EventSessionStart, Name: sessionID})
 
-	if _, err := a.Storage.GetSession(ctx, sessionID); err != nil {
+	if _, getErr := a.Storage.GetSession(ctx, sessionID); getErr != nil {
 		sess := &storage.Session{
 			ID:        sessionID,
 			AgentID:   a.ID,
@@ -763,7 +764,7 @@ func (a *Agent) ChatStreamWithSession(ctx context.Context, sessionID, userMessag
 		defer close(out)
 		defer cs.mu.Unlock()
 		defer release()
-		resp, _, streamErr := a.streamLoop(ctx, provider, req, messages, out, recorder)
+		resp, streamErr := a.streamLoop(ctx, provider, req, out, recorder)
 		if streamErr != nil || resp == nil {
 			return
 		}
@@ -780,17 +781,18 @@ func (a *Agent) ChatStreamWithSession(ctx context.Context, sessionID, userMessag
 // becomes part of this turn's history, identical on every later request,
 // instead of a system prefix that changes each turn: with prefix-based
 // prompt caching that change would rewrite the whole cached conversation.
-func splitTurnContext(systemMsgs []model.Message, userMessage string) ([]model.Message, string) {
-	kept := make([]model.Message, 0, len(systemMsgs))
+func splitTurnContext(systemMsgs []model.Message, userMessage string) (kept []model.Message, turnMessage string) {
+	kept = make([]model.Message, 0, len(systemMsgs))
 	var turn []string
-	for _, m := range systemMsgs {
+	for i := range systemMsgs {
+		m := &systemMsgs[i]
 		if m.TurnScoped {
 			if strings.TrimSpace(m.Content) != "" {
 				turn = append(turn, m.Content)
 			}
 			continue
 		}
-		kept = append(kept, m)
+		kept = append(kept, *m)
 	}
 	if len(turn) == 0 {
 		return kept, userMessage

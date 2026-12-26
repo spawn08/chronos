@@ -297,7 +297,7 @@ func TestBuildProviderAzureEndpointPrecedence(t *testing.T) {
 		servers[source] = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			fmt.Fprintf(w, `{"choices":[{"message":{"role":"assistant","content":%q}}]}`, source)
 		}))
-		defer servers[source].Close()
+		t.Cleanup(servers[source].Close)
 	}
 
 	t.Setenv("AZURE_OPENAI_ENDPOINT", servers["endpoint env"].URL)

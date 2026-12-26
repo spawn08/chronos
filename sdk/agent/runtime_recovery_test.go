@@ -201,7 +201,7 @@ func TestRuntimeRecovery_CancellationAndGuardError(t *testing.T) {
 			}}
 			a, _ := agent.New("a", "A").WithModel(p).Build()
 			wantCalls := 0
-			wantErr := error(context.Canceled)
+			wantErr := context.Canceled
 			switch mode {
 			case "before call":
 				cancel()
@@ -520,8 +520,8 @@ func TestRuntimeRecovery_DelegatePermissionModes(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := parent.Tools.SetPermissionMode(tc.mode); err != nil {
-				t.Fatal(err)
+			if modeErr := parent.Tools.SetPermissionMode(tc.mode); modeErr != nil {
+				t.Fatal(modeErr)
 			}
 			parent.Tools.SetApprovalHandler(func(context.Context, string, map[string]any) (bool, error) { approvals++; return true, nil })
 			result, err := harness.NewInProcessRunner(svc).Run(context.Background(), harness.SubAgentSpec{Name: "worker", SystemPrompt: "role", ToolNames: []string{"granted"}}, "task")

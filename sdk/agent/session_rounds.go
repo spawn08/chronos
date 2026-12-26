@@ -65,8 +65,8 @@ func (r *sessionRecorder) recordRound(ctx context.Context, round []model.Message
 	if !r.persist {
 		return nil
 	}
-	for _, msg := range round {
-		if err := r.append(ctx, msg); err != nil {
+	for i := range round {
+		if err := r.append(ctx, round[i]); err != nil {
 			return fmt.Errorf("persist tool round: %w", err)
 		}
 	}

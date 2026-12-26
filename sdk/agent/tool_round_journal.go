@@ -51,13 +51,14 @@ type storedRoundMessage struct {
 // EncodeToolRound preserves provider-owned continuation types through JSON.
 func EncodeToolRound(messages []model.Message) ([]byte, error) {
 	stored := make([]storedRoundMessage, len(messages))
-	for i, msg := range messages {
-		state, err := encodeProviderState(msg.ProviderState)
+	for i := range messages {
+		stored[i].Message = messages[i]
+		state, err := encodeProviderState(stored[i].Message.ProviderState)
 		if err != nil {
 			return nil, err
 		}
-		msg.ProviderState = nil
-		stored[i] = storedRoundMessage{Message: msg, ProviderState: state}
+		stored[i].Message.ProviderState = nil
+		stored[i].ProviderState = state
 	}
 	return json.Marshal(stored)
 }
@@ -68,7 +69,8 @@ func DecodeToolRound(data []byte) ([]model.Message, error) {
 		return nil, fmt.Errorf("decode tool round: %w", err)
 	}
 	messages := make([]model.Message, len(stored))
-	for i, msg := range stored {
+	for i := range stored {
+		msg := &stored[i]
 		messages[i] = msg.Message
 		if msg.ProviderState != nil {
 			state, err := decodeProviderState(msg.ProviderState)
