@@ -26,7 +26,8 @@ func turnPins() func(context.Context) []model.Message {
 }
 
 func systemAndUsers(req *model.ChatRequest) (system, users []string) {
-	for _, m := range req.Messages {
+	for i := range req.Messages {
+		m := &req.Messages[i]
 		switch m.Role {
 		case model.RoleSystem:
 			system = append(system, m.Content)

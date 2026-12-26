@@ -1596,7 +1596,7 @@ func TestChatStream_PreservesStreamingProtocol(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ChatStream: %v", err)
 	}
-	var chunks []*model.ChatResponse
+	chunks := make([]*model.ChatResponse, 0, 3)
 	for chunk := range ch {
 		chunks = append(chunks, chunk)
 	}

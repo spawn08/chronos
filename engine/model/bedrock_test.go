@@ -62,7 +62,7 @@ func (rec *bedrockRecorder) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	fmt.Fprint(w, reply)
 }
 
-func (rec *bedrockRecorder) captured(t *testing.T, i int) (*http.Request, []byte) {
+func (rec *bedrockRecorder) captured(t *testing.T, i int) (req *http.Request, body []byte) {
 	t.Helper()
 	rec.mu.Lock()
 	defer rec.mu.Unlock()
@@ -288,8 +288,8 @@ func TestBedrock_Chat_BearerToolRound(t *testing.T) {
 	}
 
 	var body map[string]any
-	if err := json.Unmarshal(raw, &body); err != nil {
-		t.Fatalf("decode body: %v", err)
+	if decodeErr := json.Unmarshal(raw, &body); decodeErr != nil {
+		t.Fatalf("decode body: %v", decodeErr)
 	}
 	// The body must be exactly what the first-party Anthropic provider sends.
 	wantRaw, err := json.Marshal(NewAnthropicWithConfig(ProviderConfig{Model: bedrockTestModel}).buildRequestBody(req, false))

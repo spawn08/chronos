@@ -456,9 +456,9 @@ func TestSessionCheckpoint_RepeatedCompactionRestart(t *testing.T) {
 	if err := store.AppendEvent(ctx, &storage.Event{ID: "audit-90", SessionID: sid, SeqNum: 90, Type: "audit", Payload: map[string]any{}}); err != nil {
 		t.Fatal(err)
 	}
-	original, err := store.ListEvents(ctx, sid, 0)
-	if err != nil {
-		t.Fatal(err)
+	original, listErr := store.ListEvents(ctx, sid, 0)
+	if listErr != nil {
+		t.Fatal(listErr)
 	}
 	provider := &checkpointProvider{}
 	compact := func(s storage.Storage) {
@@ -499,12 +499,12 @@ func TestSessionCheckpoint_RepeatedCompactionRestart(t *testing.T) {
 	compact(store)
 	newTail := []model.Message{{Role: model.RoleUser, Content: "new question"}, {Role: model.RoleAssistant, Content: "new answer"}}
 	for i, msg := range newTail {
-		if err := persistMessage(ctx, store, sid, int64(100+i), msg); err != nil {
+		if err = persistMessage(ctx, store, sid, int64(100+i), msg); err != nil {
 			t.Fatal(err)
 		}
 	}
 	compact(store)
-	if err := store.Close(); err != nil {
+	if err = store.Close(); err != nil {
 		t.Fatal(err)
 	}
 	store = open()
@@ -558,9 +558,9 @@ func TestSessionCheckpoint_AutomaticParity(t *testing.T) {
 			call := func(a *Agent, input string) {
 				t.Helper()
 				if streaming {
-					ch, err := a.ChatStreamWithSession(ctx, sid, input)
-					if err != nil {
-						t.Fatal(err)
+					ch, streamErr := a.ChatStreamWithSession(ctx, sid, input)
+					if streamErr != nil {
+						t.Fatal(streamErr)
 					}
 					var last *model.ChatResponse
 					var content strings.Builder
@@ -574,8 +574,8 @@ func TestSessionCheckpoint_AutomaticParity(t *testing.T) {
 					if last == nil || last.StopReason != model.StopReasonEnd || content.String() != "reply" {
 						t.Fatalf("stream response = %#v", last)
 					}
-				} else if _, err := a.ChatWithSession(ctx, sid, input); err != nil {
-					t.Fatal(err)
+				} else if _, chatErr := a.ChatWithSession(ctx, sid, input); chatErr != nil {
+					t.Fatal(chatErr)
 				}
 			}
 			call(a, "current user")

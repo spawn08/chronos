@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"log"
-	"net"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -538,7 +537,7 @@ func (a *Agent) Chat(ctx context.Context, userMessage string) (*model.ChatRespon
 	ctx = WithModelProvider(ctx, provider)
 	a.debugLog("Chat called with message length=%d", len(userMessage))
 
-	req, messages, buildErr := a.buildChatRequest(ctx, userMessage)
+	req, _, buildErr := a.buildChatRequest(ctx, userMessage)
 	if buildErr != nil {
 		return nil, buildErr
 	}
@@ -575,8 +574,6 @@ func (a *Agent) Chat(ctx context.Context, userMessage string) (*model.ChatRespon
 	resp, err := a.modelCall(ctx, provider, req, false, func() (*model.ChatResponse, error) {
 		return provider.Chat(ctx, req)
 	}, nil)
-	messages = req.Messages
-
 	if err != nil {
 		a.publish(ctx, stream.Event{Type: stream.EventError, Data: map[string]any{
 			"agent": a.ID, "error": err.Error(),
@@ -590,11 +587,12 @@ func (a *Agent) Chat(ctx context.Context, userMessage string) (*model.ChatRespon
 
 	// Handle tool calls under the fixed iteration cap or a ToolLoopController.
 	loop := a.newToolLoop(ctx, nil)
+	messages := req.Messages
 	totalUsage := resp.Usage
 	var paused *ToolLoopAction
 	for resp.StopReason == model.StopReasonToolCall && len(resp.ToolCalls) > 0 {
-		if err := loop.beforeRound(); err != nil {
-			return nil, err
+		if roundErr := loop.beforeRound(); roundErr != nil {
+			return nil, roundErr
 		}
 		resp, messages, paused, err = a.handleToolCalls(ctx, loop, messages, resp, req)
 		if err != nil {
@@ -616,14 +614,14 @@ func (a *Agent) Chat(ctx context.Context, userMessage string) (*model.ChatRespon
 	resp.Usage.ContextTokens = lastWindow
 
 	// Check output guardrails
-	if resp != nil && resp.Content != "" {
+	if resp.Content != "" {
 		if result := a.Guardrails.CheckOutput(ctx, resp.Content); result != nil {
 			return nil, fmt.Errorf("output guardrail failed: %s", result.Reason)
 		}
 	}
 
 	// Validate response against output schema
-	if a.OutputSchema != nil && resp != nil && resp.Content != "" {
+	if a.OutputSchema != nil && resp.Content != "" {
 		if valErr := validateAgainstSchema(resp.Content, a.OutputSchema); valErr != nil {
 			return nil, fmt.Errorf("output schema validation failed: %w", valErr)
 		}
@@ -633,7 +631,7 @@ func (a *Agent) Chat(ctx context.Context, userMessage string) (*model.ChatRespon
 	if mgr := a.memoryManager(); mgr != nil {
 		_ = mgr.ExtractMemories(ctx, messages)
 	}
-	if resp != nil && resp.StopReason == model.StopReasonEnd {
+	if resp.StopReason == model.StopReasonEnd {
 		if journal := agentReplyJournalFromContext(ctx); journal != nil {
 			if err := journal.CheckpointAgentReply(ctx, a.ID, userMessage, provider.Model(), resp); err != nil {
 				return nil, fmt.Errorf("checkpoint agent reply: %w", err)
@@ -726,6 +724,11 @@ func (a *Agent) modelCall(ctx context.Context, provider model.Provider, req *mod
 	if ctx.Err() != nil {
 		err = ctx.Err()
 	}
+	// A retry hook can replace the provider result. Validate the final response
+	// before tracing or returning it to callers that expect a successful round.
+	if err == nil && resp == nil {
+		err = fmt.Errorf("model provider %q returned a nil response", provider.Name())
+	}
 	if resp != nil {
 		if resp.Provider == "" {
 			resp.Provider = provider.Name()
@@ -801,7 +804,13 @@ func transientModelError(err error) bool {
 	if errors.As(err, &apiErr) {
 		return apiErr.StatusCode == 408 || apiErr.StatusCode == 429 || (apiErr.StatusCode >= 500 && apiErr.StatusCode < 600)
 	}
-	var networkErr net.Error
+	// Preserve the legacy network error contract: some providers report
+	// temporary failures that are not timeouts.
+	var networkErr interface {
+		error
+		Timeout() bool
+		Temporary() bool
+	}
 	return (errors.As(err, &networkErr) && (networkErr.Timeout() || networkErr.Temporary())) ||
 		errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) ||
 		errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.EPIPE)
@@ -836,7 +845,7 @@ func (a *Agent) ChatStream(ctx context.Context, userMessage string) (<-chan *mod
 
 	// Build the request synchronously so input-guardrail rejections are returned
 	// to the caller directly rather than buried in the stream.
-	req, messages, err := a.buildChatRequest(ctx, userMessage)
+	req, _, err := a.buildChatRequest(ctx, userMessage)
 	if err != nil {
 		return nil, err
 	}
@@ -844,7 +853,7 @@ func (a *Agent) ChatStream(ctx context.Context, userMessage string) (<-chan *mod
 	out := make(chan *model.ChatResponse, 64)
 	go func() {
 		defer close(out)
-		_, _, _ = a.streamLoop(ctx, provider, req, messages, out, nil)
+		_, _ = a.streamLoop(ctx, provider, req, out, nil)
 	}()
 	return out, nil
 }
@@ -852,23 +861,23 @@ func (a *Agent) ChatStream(ctx context.Context, userMessage string) (<-chan *mod
 // streamLoop drives the streaming model call and the tool-calling rounds,
 // forwarding text deltas to out and reassembling each round's full response so it
 // can decide whether more tool calls are pending.
-func (a *Agent) streamLoop(ctx context.Context, provider model.Provider, req *model.ChatRequest, messages []model.Message, out chan<- *model.ChatResponse, session *sessionRecorder) (*model.ChatResponse, []model.Message, error) {
+func (a *Agent) streamLoop(ctx context.Context, provider model.Provider, req *model.ChatRequest, out chan<- *model.ChatResponse, session *sessionRecorder) (*model.ChatResponse, error) {
 	resp, err := a.streamOnce(ctx, provider, req, out)
-	messages = req.Messages
+	messages := req.Messages
 	if err != nil {
 		err = fmt.Errorf("agent %q stream: %w", a.ID, err)
 		a.emitError(ctx, out, err)
-		return nil, messages, err
+		return nil, err
 	}
 
 	var totalUsage model.Usage
 	accumulateUsage(&totalUsage, resp.Usage)
 
 	loop := a.newToolLoop(ctx, session)
-	for resp != nil && resp.StopReason == model.StopReasonToolCall && len(resp.ToolCalls) > 0 {
+	for resp.StopReason == model.StopReasonToolCall && len(resp.ToolCalls) > 0 {
 		if err = loop.beforeRound(); err != nil {
 			a.emitError(ctx, out, err)
-			return nil, messages, err
+			return nil, err
 		}
 		// Tool calls are reassembled internally from provider fragments. Surface
 		// the completed calls before execution so interactive clients can show
@@ -882,16 +891,16 @@ func (a *Agent) streamLoop(ctx context.Context, provider model.Provider, req *mo
 		messages, err = a.executeToolCalls(ctx, messages, resp)
 		if err != nil {
 			a.emitError(ctx, out, err)
-			return nil, messages, err
+			return nil, err
 		}
 		var paused *ToolLoopAction
 		messages, paused, err = loop.afterRound(ctx, messages, before, resp)
 		if err != nil {
 			a.emitError(ctx, out, err)
-			return nil, messages, err
+			return nil, err
 		}
 		if paused != nil {
-			return a.finishPausedStream(ctx, out, paused, totalUsage, resp.Usage.WindowTokens()), messages, nil
+			return a.finishPausedStream(ctx, out, paused, totalUsage, resp.Usage.WindowTokens()), nil
 		}
 		followReq := &model.ChatRequest{Messages: messages, Tools: req.Tools, Reasoning: req.Reasoning, CacheKey: req.CacheKey}
 		resp, err = a.streamOnce(ctx, provider, followReq, out)
@@ -899,7 +908,7 @@ func (a *Agent) streamLoop(ctx context.Context, provider model.Provider, req *mo
 		if err != nil {
 			err = fmt.Errorf("agent %q stream: %w", a.ID, err)
 			a.emitError(ctx, out, err)
-			return nil, messages, err
+			return nil, err
 		}
 		accumulateUsage(&totalUsage, resp.Usage)
 	}
@@ -915,14 +924,14 @@ func (a *Agent) streamLoop(ctx context.Context, provider model.Provider, req *mo
 		if result := a.Guardrails.CheckOutput(ctx, resp.Content); result != nil {
 			err = fmt.Errorf("output guardrail failed: %s", result.Reason)
 			a.emitError(ctx, out, err)
-			return nil, messages, err
+			return nil, err
 		}
 	}
 	if a.OutputSchema != nil && resp.Content != "" {
 		if valErr := validateAgainstSchema(resp.Content, a.OutputSchema); valErr != nil {
 			err = fmt.Errorf("output schema validation failed: %w", valErr)
 			a.emitError(ctx, out, err)
-			return nil, messages, err
+			return nil, err
 		}
 	}
 
@@ -938,7 +947,7 @@ func (a *Agent) streamLoop(ctx context.Context, provider model.Provider, req *mo
 		Usage:      totalUsage,
 		StopReason: resp.StopReason,
 	})
-	return resp, messages, nil
+	return resp, nil
 }
 
 // finishPausedStream follows the normal stream protocol for a controller
@@ -1120,11 +1129,11 @@ func (a *Agent) executeToolCalls(ctx context.Context, messages []model.Message, 
 		}
 		start = end
 	}
-	for _, result := range results {
-		if result.err != nil {
-			return messages, result.err
+	for i := range results {
+		if results[i].err != nil {
+			return messages, results[i].err
 		}
-		messages = append(messages, result.message)
+		messages = append(messages, results[i].message)
 	}
 	return messages, nil
 }
@@ -1170,9 +1179,9 @@ func (a *Agent) runToolCallGroup(ctx context.Context, calls []model.ToolCall, re
 }
 
 func firstToolError(results []toolExecution) error {
-	for _, r := range results {
-		if r.err != nil {
-			return r.err
+	for i := range results {
+		if results[i].err != nil {
+			return results[i].err
 		}
 	}
 	return nil

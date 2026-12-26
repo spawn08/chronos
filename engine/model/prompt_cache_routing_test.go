@@ -10,10 +10,10 @@ import (
 )
 
 // captureChatBody serves one OpenAI-style completion and records its request body.
-func captureChatBody(t *testing.T, got *map[string]any) *httptest.Server {
+func captureChatBody(t *testing.T, got map[string]any) *httptest.Server {
 	t.Helper()
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if err := json.NewDecoder(r.Body).Decode(got); err != nil {
+		if err := json.NewDecoder(r.Body).Decode(&got); err != nil {
 			t.Errorf("decode request: %v", err)
 		}
 		w.Header().Set("Content-Type", "application/json")
@@ -32,8 +32,8 @@ func TestOpenAISendsPromptCacheKey(t *testing.T) {
 		{name: "cache disabled", req: ChatRequest{CacheKey: "chronos-abc", DisablePromptCache: true}, want: nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			var body map[string]any
-			srv := captureChatBody(t, &body)
+			body := make(map[string]any)
+			srv := captureChatBody(t, body)
 			defer srv.Close()
 			p := NewOpenAIWithConfig(ProviderConfig{APIKey: "k", BaseURL: srv.URL, Model: "gpt-5.5"})
 			tc.req.Messages = []Message{{Role: RoleUser, Content: "hi"}}
@@ -60,8 +60,8 @@ func TestCompatibleProvidersPromptCacheHints(t *testing.T) {
 		{provider: "deepseek", model: "deepseek-chat"},
 	} {
 		t.Run(tc.provider+"/"+tc.model, func(t *testing.T) {
-			var body map[string]any
-			srv := captureChatBody(t, &body)
+			body := make(map[string]any)
+			srv := captureChatBody(t, body)
 			defer srv.Close()
 			p := NewOpenAICompatible(tc.provider, srv.URL, "k", tc.model)
 			req := &ChatRequest{CacheKey: "chronos-abc", Messages: []Message{{Role: RoleUser, Content: "hi"}}}

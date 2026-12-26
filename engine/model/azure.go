@@ -23,6 +23,9 @@ type AzureOpenAI struct {
 	// directly. Deployment names are arbitrary, so this is learned from the
 	// API error rather than inferred from the name.
 	maxCompletionTokens atomic.Bool
+	// Azure may accept the routing hint on only one of its two v1 surfaces.
+	chatCacheKeyRejected      atomic.Bool
+	responsesCacheKeyRejected atomic.Bool
 }
 
 // AzureConfig extends ProviderConfig with Azure-specific fields.
@@ -96,42 +99,126 @@ func azureReasoningToolConflict(status int, body string, req *ChatRequest) bool 
 		strings.Contains(strings.ToLower(body), "function tools with reasoning_effort are not supported")
 }
 
-func (a *AzureOpenAI) Chat(ctx context.Context, req *ChatRequest) (*ChatResponse, error) {
-	if a.usesResponsesAPI(req) {
-		return a.responsesChat(ctx, req)
+// Only an explicit parameter rejection indicates a missing capability. A bad
+// key value or an unrelated validation error must not disable future routing.
+func azureCacheKeyRejected(status int, body string) bool {
+	if status != http.StatusBadRequest {
+		return false
 	}
+	var envelope struct {
+		Error responsesAPIError `json:"error"`
+	}
+	message := body
+	if json.Unmarshal([]byte(body), &envelope) == nil {
+		e := envelope.Error
+		if e.Param != "" && e.Param != "prompt_cache_key" {
+			return false
+		}
+		if e.Param == "prompt_cache_key" && (e.Code == "unsupported_parameter" || e.Code == "unknown_parameter") {
+			return true
+		}
+		message = e.Message
+	}
+	// Some deployments only return a message. Match the whole parameter
+	// name, not a similarly named option or an unsupported value.
+	words := strings.FieldsFunc(strings.ToLower(message), func(r rune) bool {
+		return strings.ContainsRune(" \t\n'\"`:.,", r)
+	})
+	message = " " + strings.Join(words, " ") + " "
+	for _, phrase := range []string{
+		"unsupported parameter prompt_cache_key", "unknown parameter prompt_cache_key",
+		"unrecognized request argument supplied prompt_cache_key", "unrecognized parameter prompt_cache_key",
+		"prompt_cache_key is not supported", "prompt_cache_key is unsupported",
+		"prompt_cache_key not supported", "does not support prompt_cache_key",
+	} {
+		if strings.Contains(message, " "+phrase+" ") {
+			return true
+		}
+	}
+	return false
+}
 
-	body := buildOpenAIRequestBody(req, a.deployment, false)
-	if !a.usesV1API() {
-		delete(body, "model") // classic surface uses the deployment name in the URL
+// chatRequest returns the rejection flag for the selected surface, or nil
+// for dated Chat Completions, which never receives a routing key.
+func (a *AzureOpenAI) chatRequest(req *ChatRequest, stream, responses bool) (path string, body map[string]any, rejected *atomic.Bool) {
+	if responses {
+		return a.responsesPath(), buildResponsesRequestBody(req, a.deployment, stream), &a.responsesCacheKeyRejected
+	}
+	body = buildOpenAIRequestBody(req, a.deployment, stream)
+	if stream {
+		// Request the final, choices-free usage chunk.
+		body["stream_options"] = map[string]any{"include_usage": true}
 	}
 	if a.maxCompletionTokens.Load() {
 		useMaxCompletionTokens(body)
 	}
+	if a.usesV1API() {
+		return a.chatPath(), body, &a.chatCacheKeyRejected
+	}
+	delete(body, "model") // classic surface uses the deployment name in the URL
+	return a.chatPath(), body, nil
+}
 
-	var resp *http.Response
+// postChat negotiates Azure's API surface and supported parameters before
+// either decoder starts consuming a successful response.
+func (a *AzureOpenAI) postChat(ctx context.Context, req *ChatRequest, stream bool) (*http.Response, bool, error) {
+	post := a.http.post
+	if stream {
+		post = a.http.postStream
+	}
+	responses := a.usesResponsesAPI(req)
+	path, body, rejected := a.chatRequest(req, stream, responses)
 	for {
-		var err error
-		resp, err = a.http.post(ctx, a.chatPath(), body)
-		if err != nil {
-			return nil, fmt.Errorf("azure openai chat: %w", err)
+		if rejected != nil {
+			if rejected.Load() {
+				delete(body, "prompt_cache_key")
+			} else {
+				setOpenAIPromptCacheKey(body, req)
+			}
 		}
-		if resp.StatusCode == http.StatusOK {
-			break
+		resp, err := post(ctx, path, body)
+		if err != nil || resp.StatusCode == http.StatusOK {
+			return resp, responses, err
 		}
 		errMsg := readErrorBody(resp)
 		drainAndClose(resp.Body)
-		if azureReasoningToolConflict(resp.StatusCode, errMsg, req) {
-			return a.responsesChat(ctx, req)
+		errBody := strings.TrimPrefix(errMsg, resp.Status+": ")
+		if rejected != nil && body["prompt_cache_key"] != nil && azureCacheKeyRejected(resp.StatusCode, errBody) {
+			rejected.Store(true)
+			continue
 		}
-		if maxTokensParamRejected(resp.StatusCode, errMsg) && useMaxCompletionTokens(body) {
+		if !responses && azureReasoningToolConflict(resp.StatusCode, errMsg, req) {
+			responses = true
+			path, body, rejected = a.chatRequest(req, stream, responses)
+			continue
+		}
+		if !responses && maxTokensParamRejected(resp.StatusCode, errMsg) && useMaxCompletionTokens(body) {
 			a.maxCompletionTokens.Store(true)
 			continue
 		}
-		return nil, fmt.Errorf("azure openai chat: %s", errMsg)
+		return nil, responses, fmt.Errorf("%s", errMsg)
+	}
+}
+
+func (a *AzureOpenAI) Chat(ctx context.Context, req *ChatRequest) (*ChatResponse, error) {
+	resp, responses, err := a.postChat(ctx, req, false)
+	if err != nil {
+		if responses {
+			return nil, fmt.Errorf("azure openai responses: %w", err)
+		}
+		return nil, fmt.Errorf("azure openai chat: %w", err)
 	}
 	defer drainAndClose(resp.Body)
-
+	if responses {
+		var raw responsesAPIResponse
+		if err := json.NewDecoder(resp.Body).Decode(&raw); err != nil {
+			return nil, fmt.Errorf("azure openai responses decode: %w", err)
+		}
+		if err := responsesError(&raw); err != nil {
+			return nil, fmt.Errorf("azure openai responses: %w", err)
+		}
+		return convertResponsesResponse(&raw), nil
+	}
 	var oaiResp openAIChatResponse
 	if err := json.NewDecoder(resp.Body).Decode(&oaiResp); err != nil {
 		return nil, fmt.Errorf("azure openai chat decode: %w", err)
@@ -139,69 +226,10 @@ func (a *AzureOpenAI) Chat(ctx context.Context, req *ChatRequest) (*ChatResponse
 	return convertOpenAIResponse(&oaiResp), nil
 }
 
-func (a *AzureOpenAI) responsesChat(ctx context.Context, req *ChatRequest) (*ChatResponse, error) {
-	resp, err := a.http.post(ctx, a.responsesPath(), buildResponsesRequestBody(req, a.deployment, false))
-	if err != nil {
-		return nil, fmt.Errorf("azure openai responses: %w", err)
-	}
-	defer drainAndClose(resp.Body)
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("azure openai responses: %s", readErrorBody(resp))
-	}
-
-	var raw responsesAPIResponse
-	if err := json.NewDecoder(resp.Body).Decode(&raw); err != nil {
-		return nil, fmt.Errorf("azure openai responses decode: %w", err)
-	}
-	if err := responsesError(&raw); err != nil {
-		return nil, fmt.Errorf("azure openai responses: %w", err)
-	}
-	return convertResponsesResponse(&raw), nil
-}
-
 func (a *AzureOpenAI) StreamChat(ctx context.Context, req *ChatRequest) (<-chan *ChatResponse, error) {
-	responsesMode := a.usesResponsesAPI(req)
-	path := a.chatPath()
-	body := buildOpenAIRequestBody(req, a.deployment, true)
-	// Azure Chat Completions follows the OpenAI streaming contract: usage is
-	// delivered in a final, choices-free SSE chunk only when requested. Keep
-	// the request aligned with OpenAI so clients can report token usage for
-	// streamed Azure turns.
-	body["stream_options"] = map[string]any{"include_usage": true}
-	if !a.usesV1API() {
-		delete(body, "model") // classic surface uses the deployment name in the URL
-	}
-	if a.maxCompletionTokens.Load() {
-		useMaxCompletionTokens(body)
-	}
-	if responsesMode {
-		path = a.responsesPath()
-		body = buildResponsesRequestBody(req, a.deployment, true)
-	}
-
-	var resp *http.Response
-	for {
-		var err error
-		resp, err = a.http.postStream(ctx, path, body)
-		if err != nil {
-			return nil, fmt.Errorf("azure openai stream: %w", err)
-		}
-		if resp.StatusCode == http.StatusOK {
-			break
-		}
-		errMsg := readErrorBody(resp)
-		drainAndClose(resp.Body)
-		if !responsesMode && azureReasoningToolConflict(resp.StatusCode, errMsg, req) {
-			responsesMode = true
-			path = a.responsesPath()
-			body = buildResponsesRequestBody(req, a.deployment, true)
-			continue
-		}
-		if !responsesMode && maxTokensParamRejected(resp.StatusCode, errMsg) && useMaxCompletionTokens(body) {
-			a.maxCompletionTokens.Store(true)
-			continue
-		}
-		return nil, fmt.Errorf("azure openai stream: %s", errMsg)
+	resp, responsesMode, err := a.postChat(ctx, req, true)
+	if err != nil {
+		return nil, fmt.Errorf("azure openai stream: %w", err)
 	}
 
 	ch := make(chan *ChatResponse, 64)

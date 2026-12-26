@@ -8,8 +8,8 @@ import (
 
 // ForFile returns Options suited to f: full rendering when f is an
 // interactive terminal, raw passthrough otherwise (pipes, redirects, tests),
-// so scripted consumers still receive the model's exact Markdown. Colour
-// honours NO_COLOR and TERM=dumb; CHRONOS_RAW_OUTPUT=1 disables rendering.
+// so scripted consumers still receive the model's exact Markdown. Color
+// honors NO_COLOR and TERM=dumb; CHRONOS_RAW_OUTPUT=1 disables rendering.
 func ForFile(f *os.File) Options {
 	fd := int(f.Fd())
 	if !term.IsTerminal(fd) || os.Getenv("CHRONOS_RAW_OUTPUT") == "1" {

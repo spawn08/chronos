@@ -414,7 +414,8 @@ func (a *Anthropic) convertResponse(raw *anthropicResponse) *ChatResponse {
 	var textParts []string
 	var reasoningParts []string
 	var thinkingBlocks []map[string]any
-	for _, block := range raw.Content {
+	for i := range raw.Content {
+		block := &raw.Content[i]
 		switch block.Type {
 		case "text":
 			textParts = append(textParts, block.Text)

@@ -13,7 +13,7 @@ const maxTokensUnsupported = `{"error":{"message":"Unsupported parameter: 'max_t
 
 // maxTokensServer emulates a model that rejects "max_tokens" and records the
 // token-cap parameter each request used.
-func maxTokensServer(t *testing.T, streaming bool) (*httptest.Server, func() []string) {
+func maxTokensServer(t *testing.T, streaming bool) (server *httptest.Server, recorded func() []string) {
 	t.Helper()
 	var mu sync.Mutex
 	var seen []string

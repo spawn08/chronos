@@ -118,7 +118,7 @@ func (o *Ollama) ContextWindow(ctx context.Context) (int, bool) {
 		return 0, false
 	}
 	o.windowChecked = time.Now()
-	// A cancelled caller must not leave a failed lookup behind.
+	// A canceled caller must not leave a failed lookup behind.
 	lookupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), ollamaWindowTimeout)
 	defer cancel()
 	o.window = o.lookupContextWindow(lookupCtx)
@@ -157,7 +157,7 @@ func (o *Ollama) lookupContextWindow(ctx context.Context) int {
 
 // getJSON makes one attempt, without the provider's retries, and decodes a
 // 200 response into out.
-func (o *Ollama) getJSON(ctx context.Context, method, path string, body any, out any) bool {
+func (o *Ollama) getJSON(ctx context.Context, method, path string, body, out any) bool {
 	var payload io.Reader
 	if body != nil {
 		data, err := json.Marshal(body)

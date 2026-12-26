@@ -204,8 +204,8 @@ func buildOpenAIRequestBody(req *ChatRequest, defaultModel string, stream bool) 
 
 // setOpenAIPromptCacheKey routes one conversation's requests to the same
 // prompt cache (OpenAI prompt_cache_key; GPT-5.6 and later route on their own
-// and ignore it). Only the OpenAI provider sends it: OpenAI-compatible
-// servers may reject unknown parameters.
+// and ignore it). Keep this opt-in for OpenAI and Azure v1:
+// other OpenAI-compatible servers may reject unknown parameters.
 func setOpenAIPromptCacheKey(body map[string]any, req *ChatRequest) {
 	if req != nil && req.CacheKey != "" && !req.DisablePromptCache {
 		body["prompt_cache_key"] = req.CacheKey
@@ -213,7 +213,7 @@ func setOpenAIPromptCacheKey(body map[string]any, req *ChatRequest) {
 }
 
 // maxTokensParamRejected reports whether an API error says the target model
-// rejects the legacy "max_tokens" parameter in favour of
+// rejects the legacy "max_tokens" parameter in favor of
 // "max_completion_tokens" (OpenAI reasoning and newer GPT models, including
 // Azure deployments of them).
 func maxTokensParamRejected(status int, body string) bool {

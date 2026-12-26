@@ -48,7 +48,7 @@ func TestOllamaContextWindow(t *testing.T) {
 	}
 }
 
-// A lookup made while the caller's context is already cancelled, or while
+// A lookup made while the caller's context is already canceled, or while
 // the server is unreachable, must not be remembered as the answer.
 func TestOllamaContextWindowSurvivesCancelledCallerAndRetries(t *testing.T) {
 	var up atomic.Bool
@@ -65,10 +65,10 @@ func TestOllamaContextWindowSurvivesCancelledCallerAndRetries(t *testing.T) {
 	p := NewOllamaWithConfig(ProviderConfig{BaseURL: srv.URL, Model: "llama3.2"})
 
 	up.Store(true)
-	cancelled, cancel := context.WithCancel(context.Background())
+	canceled, cancel := context.WithCancel(context.Background())
 	cancel()
-	if got, ok := p.ContextWindow(cancelled); !ok || got != 16384 {
-		t.Fatalf("lookup with a cancelled caller = (%d, %v), want 16384", got, ok)
+	if got, ok := p.ContextWindow(canceled); !ok || got != 16384 {
+		t.Fatalf("lookup with a canceled caller = (%d, %v), want 16384", got, ok)
 	}
 
 	q := NewOllamaWithConfig(ProviderConfig{BaseURL: srv.URL, Model: "llama3.2"})

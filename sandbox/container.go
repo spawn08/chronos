@@ -341,8 +341,8 @@ func (c *ContainerSandbox) Execute(ctx context.Context, command string, args []s
 	if waitResp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("container wait: HTTP %d", waitResp.StatusCode)
 	}
-	if err := json.NewDecoder(waitResp.Body).Decode(&waitResult); err != nil {
-		return nil, fmt.Errorf("container wait decode: %w", err)
+	if decodeErr := json.NewDecoder(waitResp.Body).Decode(&waitResult); decodeErr != nil {
+		return nil, fmt.Errorf("container wait decode: %w", decodeErr)
 	}
 
 	// 4. Collect logs

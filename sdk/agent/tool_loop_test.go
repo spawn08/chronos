@@ -136,8 +136,8 @@ func sessionRoles(t *testing.T, store *testStorage, sessionID string) []string {
 	}
 	cs := chatSessionFromEvents(events)
 	roles := make([]string, len(cs.Messages))
-	for i, msg := range cs.Messages {
-		roles[i] = msg.Role
+	for i := range cs.Messages {
+		roles[i] = cs.Messages[i].Role
 	}
 	return roles
 }
@@ -226,9 +226,9 @@ func TestRepairToolPairsKeepsOnlyCompleteRounds(t *testing.T) {
 		call("c", "d"), result("c"), // crash before d was persisted
 		{Role: model.RoleUser, Content: "continue"},
 	})
-	var roles []string
-	for _, msg := range got {
-		roles = append(roles, msg.Role)
+	roles := make([]string, len(got))
+	for i := range got {
+		roles[i] = got[i].Role
 	}
 	if strings.Join(roles, ",") != "user,assistant,tool,tool,assistant,user" {
 		t.Fatalf("roles = %v", roles)

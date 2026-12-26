@@ -404,9 +404,9 @@ func TestExecuteToolCallsMixedBatchKeepsBarrierOrder(t *testing.T) {
 	if got := events[2:]; got[0] != "write" || got[1] != "read:r3" {
 		t.Fatalf("events = %v, want both reads, then write, then read:r3", events)
 	}
-	var ids []string
-	for _, m := range msgs[1:] {
-		ids = append(ids, m.ToolCallID)
+	ids := make([]string, len(msgs)-1)
+	for i := range ids {
+		ids[i] = msgs[i+1].ToolCallID
 	}
 	if strings.Join(ids, ",") != "1,2,3,4" {
 		t.Fatalf("result order = %v, want call order", ids)
