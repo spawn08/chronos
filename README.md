@@ -44,6 +44,12 @@ Pre-built binaries for `linux/amd64`, `linux/arm64`, `darwin/amd64` (Intel), `da
 go get github.com/spawn08/chronos
 ```
 
+Applications using `sdk/agent` that do not offer PostgreSQL can build with
+`-tags chronos_no_postgres` to omit the SDK's PostgreSQL driver dependency.
+A configured PostgreSQL backend then returns an error, never a SQLite fallback.
+Default builds are unchanged. The `postgres` tag explicitly restores support;
+importing the adapter directly also links its driver.
+
 ### Build from Source
 
 ```bash

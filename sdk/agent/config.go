@@ -19,7 +19,6 @@ import (
 	chronostrace "github.com/spawn08/chronos/os/trace"
 	"github.com/spawn08/chronos/sdk/skill"
 	"github.com/spawn08/chronos/storage"
-	"github.com/spawn08/chronos/storage/adapters/postgres"
 	"github.com/spawn08/chronos/storage/adapters/sqlite"
 )
 
@@ -855,16 +854,10 @@ func buildStorage(cfg StorageConfig) (storage.Storage, error) {
 		}
 		return store, nil
 	case "postgres", "postgresql":
-		// The Postgres adapter uses the pgx driver (registered via its blank
-		// import) and opens lazily; Migrate is invoked by BuildAgent.
 		if cfg.DSN == "" {
 			return nil, fmt.Errorf("postgres storage requires dsn")
 		}
-		store, err := postgres.New(cfg.DSN, postgresPoolOptions(cfg)...)
-		if err != nil {
-			return nil, fmt.Errorf("postgres storage: %w", err)
-		}
-		return store, nil
+		return buildPostgresStorage(cfg)
 	case "none", "memory":
 		return nil, nil
 	default:
@@ -884,22 +877,6 @@ func sqlitePoolOptions(cfg StorageConfig) []sqlite.Option {
 	}
 	if cfg.ConnMaxLifetimeSec > 0 {
 		opts = append(opts, sqlite.WithConnMaxLifetime(time.Duration(cfg.ConnMaxLifetimeSec)*time.Second))
-	}
-	return opts
-}
-
-// postgresPoolOptions translates StorageConfig pool tuning into postgres
-// adapter options, omitting any left at their zero (adapter-default) value.
-func postgresPoolOptions(cfg StorageConfig) []postgres.Option {
-	var opts []postgres.Option
-	if cfg.MaxOpenConns > 0 {
-		opts = append(opts, postgres.WithMaxOpenConns(cfg.MaxOpenConns))
-	}
-	if cfg.MaxIdleConns > 0 {
-		opts = append(opts, postgres.WithMaxIdleConns(cfg.MaxIdleConns))
-	}
-	if cfg.ConnMaxLifetimeSec > 0 {
-		opts = append(opts, postgres.WithConnMaxLifetime(time.Duration(cfg.ConnMaxLifetimeSec)*time.Second))
 	}
 	return opts
 }
