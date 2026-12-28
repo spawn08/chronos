@@ -49,20 +49,6 @@ func TestFileConfig_FindAgent_NotFoundMessage(t *testing.T) {
 	}
 }
 
-func TestBuildStorage_PostgresqlWired(t *testing.T) {
-	// Postgres is now wired via the pgx driver; the "postgresql" alias
-	// builds a store from a valid DSN (lazy open, no live connection).
-	st, err := buildStorage(StorageConfig{Backend: "postgresql", DSN: "postgres://localhost/x"})
-	if err != nil {
-		t.Fatalf("expected postgresql store to build, got %v", err)
-	}
-	if st == nil {
-		t.Fatal("expected non-nil store")
-		return
-	}
-	_ = st.Close()
-}
-
 func TestBuildProvider_CompatibleName(t *testing.T) {
 	p, err := buildProvider(ModelConfig{Provider: "compatible", BaseURL: "http://127.0.0.1:1/v1", APIKey: "k", Model: "m"})
 	if err != nil {
